@@ -1,11 +1,13 @@
 import matplotlib.pyplot as plt
 import torch
 import torch.nn as nn
+from torchinfo import summary
 import config
 from dataset import create_dataloaders
 from engine import train_one_epoch, validate_one_epoch
 from model import ChiliCNNClassifier
 from utils import save_json, seed_everything
+
 
 def build_optimizer(params, lr: float):
     """Memilih optimizer RMSprop atau Adamax sesuai pengaturan di config.py."""
@@ -27,6 +29,24 @@ def build_optimizer(params, lr: float):
         raise ValueError(
             f"Optimizer '{config.OPTIMIZER_NAME}' tidak didukung. Pilih 'RMSprop' atau 'Adamax'."
         )
+
+
+def save_model_summary(model):
+    """Mencetak dan menyimpan ringkasan arsitektur serta jumlah parameter model."""
+    model_stats = summary(
+        model,
+        input_size=(config.BATCH_SIZE, 3, config.IMG_SIZE, config.IMG_SIZE),
+        col_names=["input_size", "output_size", "num_params", "trainable"],
+        device=config.DEVICE,
+        verbose=0
+    )
+    summary_str = str(model_stats)
+    print("\n=== RINGKASAN ARSITEKTUR MODEL ===")
+    print(summary_str)
+
+    with open(config.LOGS_DIR / "model_summary.txt", "w", encoding="utf-8") as f:
+        f.write(summary_str)
+
 
 def plot_training_history(history: dict):
     """Menyimpan grafik kurva loss dan accuracy ke folder logs."""
@@ -53,6 +73,7 @@ def plot_training_history(history: dict):
     plt.savefig(config.LOGS_DIR / "training_curves.png", dpi=150)
     plt.close()
 
+
 def main():
     seed_everything(config.SEED)
     print(
@@ -69,6 +90,8 @@ def main():
 
     # Tahap 1: Bekukan backbone ResNet50, latih classifier head (2048 -> 1024 -> 5)
     model.freeze_backbone()
+    save_model_summary(model)
+
     optimizer = build_optimizer(
         filter(lambda p: p.requires_grad, model.parameters()),
         lr=config.LR_HEAD
@@ -134,6 +157,7 @@ def main():
     save_json(history, config.LOGS_DIR / "history.json")
     plot_training_history(history)
     print(f"\nTraining selesai. Val Loss terbaik: {best_val_loss:.4f}")
+
 
 if __name__ == "__main__":
     main()
