@@ -47,6 +47,13 @@ def save_model_summary(model):
     with open(config.LOGS_DIR / "model_summary.txt", "w", encoding="utf-8") as f:
         f.write(summary_str)
 
+def format_duration(seconds: float) -> str:
+    """Mengubah detik menjadi format jam, menit, dan detik yang mudah dibaca."""
+    mins, secs = divmod(seconds, 60)
+    hours, mins = divmod(mins, 60)
+    if hours > 0:
+        return f"{int(hours)}j {int(mins)}m {secs:.2f}d"
+    return f"{int(mins)}m {secs:.2f}d"
 
 def plot_training_history(history: dict):
     """Menyimpan grafik kurva loss dan accuracy ke folder logs."""
@@ -80,6 +87,7 @@ def main():
         f"Memulai training | Device: {config.DEVICE} | "
         f"Model: {config.MODEL_NAME} (Head {config.HIDDEN_DIM}) | "
         f"Optimizer: {config.OPTIMIZER_NAME} | Batch: {config.BATCH_SIZE}"
+        f"({steps_per_epoch} steps/epoch)"
     )
 
     train_loader, val_loader, _ = create_dataloaders()
@@ -104,7 +112,16 @@ def main():
     patience_counter = 0
     best_model_path = config.WEIGHTS_DIR / "best_model.pth"
 
-    history = {"train_loss": [], "val_loss": [], "train_acc": [], "val_acc": []}
+    history = {
+            "train_loss": [],
+            "val_loss": [],
+            "train_acc": [],
+            "val_acc": [],
+            "epoch_time_sec": [],
+            "sec_per_step": []
+        }
+
+    total_start_time = time.perf_counter()
 
     for epoch in range(1, config.TOTAL_EPOCHS + 1):
         # Transisi ke Tahap 2: Buka seluruh lapisan ResNet50 untuk fine-tuning penuh
@@ -120,21 +137,36 @@ def main():
                 optimizer, T_max=remaining_epochs
             )
 
+# Hitung waktu khusus fase training untuk akurasi sec/step
+        train_start = time.perf_counter()
         train_loss, train_acc = train_one_epoch(
             model, train_loader, criterion, optimizer, scaler, config.DEVICE
         )
+        if config.DEVICE == "cuda":
+            torch.cuda.synchronize()
+        train_elapsed = time.perf_counter() - train_start
+
         val_loss, val_acc = validate_one_epoch(
             model, val_loader, criterion, config.DEVICE
         )
+        if config.DEVICE == "cuda":
+            torch.cuda.synchronize()
+
         scheduler.step()
+
+        epoch_elapsed = time.perf_counter() - epoch_start_time
+        sec_per_step = train_elapsed / steps_per_epoch
 
         history["train_loss"].append(train_loss)
         history["val_loss"].append(val_loss)
         history["train_acc"].append(train_acc)
         history["val_acc"].append(val_acc)
+        history["epoch_time_sec"].append(round(epoch_elapsed, 3))
+        history["sec_per_step"].append(round(sec_per_step, 4))
 
         print(
             f"Epoch [{epoch:02d}/{config.TOTAL_EPOCHS:02d}] | "
+            f"Waktu: {epoch_elapsed:.2f}s ({sec_per_step:.3f}s/step) | "
             f"Train Loss: {train_loss:.4f} Acc: {train_acc:.4f} | "
             f"Val Loss: {val_loss:.4f} Acc: {val_acc:.4f}"
         )
@@ -154,9 +186,25 @@ def main():
                 )
                 break
 
+    total_elapsed = time.perf_counter() - total_start_time
+    avg_sec_per_step = sum(history["sec_per_step"]) / len(history["sec_per_step"])
+
+    history["summary_timing"] = {
+        "total_epochs_run": len(history["train_loss"]),
+        "steps_per_epoch": steps_per_epoch,
+        "total_training_time_sec": round(total_elapsed, 2),
+        "total_training_time_formatted": format_duration(total_elapsed),
+        "average_sec_per_step": round(avg_sec_per_step, 4)
+    }
+
     save_json(history, config.LOGS_DIR / "history.json")
     plot_training_history(history)
-    print(f"\nTraining selesai. Val Loss terbaik: {best_val_loss:.4f}")
+
+    print("\n=== RINGKASAN WAKTU & PERFORMA TRAINING ===")
+    print(f"- Total Epoch Dijalankan : {len(history['train_loss'])} / {config.TOTAL_EPOCHS}")
+    print(f"- Total Waktu Training   : {format_duration(total_elapsed)} ({total_elapsed:.2f} detik)")
+    print(f"- Rata-rata Kecepatan    : {avg_sec_per_step:.4f} second/step ({steps_per_epoch} steps/epoch)")
+    print(f"- Val Loss Terbaik       : {best_val_loss:.4f}")
 
 
 if __name__ == "__main__":
