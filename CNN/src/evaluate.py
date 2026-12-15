@@ -31,7 +31,7 @@ def generate_gradcam_samples(model, test_csv_path, idx_to_label, num_samples=5):
         rgb_img = np.float32(orig_img) / 255.0
         input_tensor = eval_transform(orig_img).unsqueeze(0).to(config.DEVICE)
 
-        grayscale_cam = cam(input_tensor=input_tensor)[0, :]
+        grayscale_cam = cam(input_tensor=input_tensor, targets=None)[0, :]
         visualization = show_cam_on_image(rgb_img, grayscale_cam, use_rgb=True)
 
         true_name = idx_to_label[str(row["label"])]

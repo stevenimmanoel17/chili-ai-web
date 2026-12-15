@@ -12,3 +12,5 @@ grad-cam
 fastapi
 uvicorn
 python-multipart
+torchinfo
+oonxscript
