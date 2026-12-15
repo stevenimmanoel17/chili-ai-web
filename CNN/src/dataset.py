@@ -7,15 +7,6 @@ from torchvision.transforms import InterpolationMode
 import config
 
 def get_transforms():
-    """
-    Pipeline pra-pemrosesan dan augmentasi data yang disesuaikan dari parameter:
-    - rotation_range=30
-    - width_shift_range=0.2, height_shift_range=0.3
-    - shear_range=0.2 (~11.5 derajat)
-    - zoom_range=0.2 (scale 0.8 - 1.2)
-    - horizontal_flip=True
-    - brightness_range=[0.9, 1.1]
-    """
     train_transform = transforms.Compose([
         transforms.Resize((config.IMG_SIZE, config.IMG_SIZE)),
         transforms.RandomHorizontalFlip(p=0.5),
