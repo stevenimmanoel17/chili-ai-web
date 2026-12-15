@@ -7,6 +7,27 @@ from engine import train_one_epoch, validate_one_epoch
 from model import ChiliCNNClassifier
 from utils import save_json, seed_everything
 
+def build_optimizer(params, lr: float):
+    """Memilih optimizer RMSprop atau Adamax sesuai pengaturan di config.py."""
+    opt_name = config.OPTIMIZER_NAME.lower()
+    if opt_name == "rmsprop":
+        return torch.optim.RMSprop(
+            params,
+            lr=lr,
+            momentum=0.9,
+            weight_decay=config.WEIGHT_DECAY
+        )
+    elif opt_name == "adamax":
+        return torch.optim.Adamax(
+            params,
+            lr=lr,
+            weight_decay=config.WEIGHT_DECAY
+        )
+    else:
+        raise ValueError(
+            f"Optimizer '{config.OPTIMIZER_NAME}' tidak didukung. Pilih 'RMSprop' atau 'Adamax'."
+        )
+
 def plot_training_history(history: dict):
     """Menyimpan grafik kurva loss dan accuracy ke folder logs."""
     epochs = range(1, len(history["train_loss"]) + 1)
@@ -14,7 +35,7 @@ def plot_training_history(history: dict):
 
     ax1.plot(epochs, history["train_loss"], label="Train Loss")
     ax1.plot(epochs, history["val_loss"], label="Val Loss")
-    ax1.set_title("Training vs Validation Loss")
+    ax1.set_title(f"Loss ({config.MODEL_NAME} + {config.OPTIMIZER_NAME})")
     ax1.set_xlabel("Epoch")
     ax1.set_ylabel("Loss")
     ax1.legend()
@@ -22,7 +43,7 @@ def plot_training_history(history: dict):
 
     ax2.plot(epochs, history["train_acc"], label="Train Acc")
     ax2.plot(epochs, history["val_acc"], label="Val Acc")
-    ax2.set_title("Training vs Validation Accuracy")
+    ax2.set_title(f"Accuracy ({config.MODEL_NAME} + {config.OPTIMIZER_NAME})")
     ax2.set_xlabel("Epoch")
     ax2.set_ylabel("Accuracy")
     ax2.legend()
@@ -34,23 +55,27 @@ def plot_training_history(history: dict):
 
 def main():
     seed_everything(config.SEED)
-    print(f"Memulai training menggunakan device: {config.DEVICE} | Arsitektur: {config.MODEL_NAME}")
+    print(
+        f"Memulai training | Device: {config.DEVICE} | "
+        f"Model: {config.MODEL_NAME} (Head {config.HIDDEN_DIM}) | "
+        f"Optimizer: {config.OPTIMIZER_NAME} | Batch: {config.BATCH_SIZE}"
+    )
 
     train_loader, val_loader, _ = create_dataloaders()
     model = ChiliCNNClassifier().to(config.DEVICE)
 
-    # Label smoothing membantu mencegah overfitting pada dataset ukuran kecil-menengah
     criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
     scaler = torch.amp.GradScaler("cuda", enabled=(config.DEVICE == "cuda"))
 
-    # Tahap 1: Bekukan backbone, latih classifier head saja
+    # Tahap 1: Bekukan backbone ResNet50, latih classifier head (2048 -> 1024 -> 5)
     model.freeze_backbone()
-    optimizer = torch.optim.AdamW(
+    optimizer = build_optimizer(
         filter(lambda p: p.requires_grad, model.parameters()),
-        lr=config.LR_HEAD,
-        weight_decay=config.WEIGHT_DECAY
+        lr=config.LR_HEAD
     )
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=config.FREEZE_EPOCHS)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=config.FREEZE_EPOCHS
+    )
 
     best_val_loss = float("inf")
     patience_counter = 0
@@ -59,17 +84,18 @@ def main():
     history = {"train_loss": [], "val_loss": [], "train_acc": [], "val_acc": []}
 
     for epoch in range(1, config.TOTAL_EPOCHS + 1):
-        # Transisi ke Tahap 2: Buka seluruh backbone untuk fine-tuning
+        # Transisi ke Tahap 2: Buka seluruh lapisan ResNet50 untuk fine-tuning penuh
         if epoch == config.FREEZE_EPOCHS + 1:
-            print(f"\n[INFO] Epoch {epoch}: Membuka freeze backbone untuk fine-tuning penuh...")
+            print(f"\n[INFO] Epoch {epoch}: Membuka freeze backbone ResNet50 untuk fine-tuning penuh...")
             model.unfreeze_all()
-            optimizer = torch.optim.AdamW(
+            optimizer = build_optimizer(
                 model.parameters(),
-                lr=config.LR_FINETUNE,
-                weight_decay=config.WEIGHT_DECAY
+                lr=config.LR_FINETUNE
             )
             remaining_epochs = config.TOTAL_EPOCHS - config.FREEZE_EPOCHS
-            scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=remaining_epochs)
+            scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer, T_max=remaining_epochs
+            )
 
         train_loss, train_acc = train_one_epoch(
             model, train_loader, criterion, optimizer, scaler, config.DEVICE
@@ -95,11 +121,14 @@ def main():
             best_val_loss = val_loss
             patience_counter = 0
             torch.save(model.state_dict(), best_model_path)
-            print(f"  --> Rekor baru! Model disimpan ke {best_model_path}")
+            print(f"  --> Rekor baru! Bobot model disimpan ke {best_model_path}")
         else:
             patience_counter += 1
             if patience_counter >= config.EARLY_STOPPING_PATIENCE and epoch > config.FREEZE_EPOCHS:
-                print(f"\n[EARLY STOPPING] Tidak ada peningkatan Val Loss selama {config.EARLY_STOPPING_PATIENCE} epoch.")
+                print(
+                    f"\n[EARLY STOPPING] Tidak ada peningkatan Val Loss selama "
+                    f"{config.EARLY_STOPPING_PATIENCE} epoch berturut-turut."
+                )
                 break
 
     save_json(history, config.LOGS_DIR / "history.json")

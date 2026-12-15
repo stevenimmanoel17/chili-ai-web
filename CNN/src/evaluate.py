@@ -13,13 +13,13 @@ from model import ChiliCNNClassifier
 from utils import load_json
 
 def generate_gradcam_samples(model, test_csv_path, idx_to_label, num_samples=5):
-    """Menghasilkan visualisasi Grad-CAM untuk mengecek fokus area perhatian CNN."""
+    """Menghasilkan visualisasi Grad-CAM menggunakan blok konvolusi terakhir ResNet50."""
     df = pd.read_csv(test_csv_path)
     samples = df.groupby("label").first().reset_index().head(num_samples)
     _, eval_transform = get_transforms()
 
-    # Menargetkan layer konvolusi terakhir pada backbone ConvNeXt / timm
-    target_layers = [model.model.stages[-1].blocks[-1]] if "convnext" in config.MODEL_NAME else [list(model.model.children())[-2]]
+    # Menargetkan blok residual terakhir (layer4) pada arsitektur ResNet50
+    target_layers = [model.backbone.layer4[-1]]
     cam = GradCAM(model=model, target_layers=target_layers)
 
     fig, axes = plt.subplots(1, len(samples), figsize=(4 * len(samples), 4))
@@ -66,31 +66,32 @@ def main():
         all_preds.extend(preds)
         all_labels.extend(labels.numpy())
 
-    # 1. Cetak Classification Report
+    # 1. Cetak dan simpan Classification Report
     report = classification_report(all_labels, all_preds, target_names=class_names, digits=4)
-    print("\n=== HASIL EVALUASI TEST SET ===")
+    print("\n=== HASIL EVALUASI TEST SET (ResNet50) ===")
     print(report)
 
     with open(config.LOGS_DIR / "classification_report.txt", "w", encoding="utf-8") as f:
         f.write(report)
 
-    # 2. Gambar Confusion Matrix
+    # 2. Gambar dan simpan Confusion Matrix
     cm = confusion_matrix(all_labels, all_preds)
     plt.figure(figsize=(8, 6))
     sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", xticklabels=class_names, yticklabels=class_names)
     plt.xlabel("Prediksi Model")
     plt.ylabel("Label Sebenarnya")
-    plt.title("Confusion Matrix - Test Set")
+    plt.title(f"Confusion Matrix ({config.MODEL_NAME} - {config.OPTIMIZER_NAME})")
     plt.tight_layout()
     plt.savefig(config.LOGS_DIR / "confusion_matrix.png", dpi=150)
     plt.close()
 
-    # 3. Hasilkan visualisasi Grad-CAM
-    try:
-        generate_gradcam_samples(model, config.SPLITS_DIR / "test.csv", idx_to_label)
-        print(f"Grafik Confusion Matrix & Grad-CAM tersimpan di: {config.LOGS_DIR}")
-    except Exception as e:
-        print(f"[INFO] Grad-CAM dilewati karena perbedaan struktur layer: {e}")
+    # 3. Hasilkan visualisasi Grad-CAM (memerlukan gradien aktif sementara)
+    with torch.enable_grad():
+        try:
+            generate_gradcam_samples(model, config.SPLITS_DIR / "test.csv", idx_to_label)
+            print(f"Grafik Confusion Matrix & Grad-CAM tersimpan di: {config.LOGS_DIR}")
+        except Exception as e:
+            print(f"[WARNING] Grad-CAM gagal dibuat: {e}")
 
 if __name__ == "__main__":
     main()
