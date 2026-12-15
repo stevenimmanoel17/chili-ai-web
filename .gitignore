@@ -1,0 +1,7 @@
+
+# Python & Deep Learning CNN
+CNN/.venv/
+CNN/data/
+CNN/artifacts/weights/
+__pycache__/
+*.pyc

@@ -1,0 +1,14 @@
+torch
+torchvision
+timm
+scikit-learn
+pandas
+matplotlib
+seaborn
+pillow
+onnx
+onnxruntime
+grad-cam
+fastapi
+uvicorn
+python-multipart
