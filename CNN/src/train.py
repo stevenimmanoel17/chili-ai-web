@@ -1,3 +1,4 @@
+import time
 import matplotlib.pyplot as plt
 import torch
 import torch.nn as nn
@@ -47,6 +48,7 @@ def save_model_summary(model):
     with open(config.LOGS_DIR / "model_summary.txt", "w", encoding="utf-8") as f:
         f.write(summary_str)
 
+
 def format_duration(seconds: float) -> str:
     """Mengubah detik menjadi format jam, menit, dan detik yang mudah dibaca."""
     mins, secs = divmod(seconds, 60)
@@ -54,6 +56,7 @@ def format_duration(seconds: float) -> str:
     if hours > 0:
         return f"{int(hours)}j {int(mins)}m {secs:.2f}d"
     return f"{int(mins)}m {secs:.2f}d"
+
 
 def plot_training_history(history: dict):
     """Menyimpan grafik kurva loss dan accuracy ke folder logs."""
@@ -83,14 +86,16 @@ def plot_training_history(history: dict):
 
 def main():
     seed_everything(config.SEED)
+    train_loader, val_loader, _ = create_dataloaders()
+    steps_per_epoch = len(train_loader)
+
     print(
         f"Memulai training | Device: {config.DEVICE} | "
         f"Model: {config.MODEL_NAME} (Head {config.HIDDEN_DIM}) | "
-        f"Optimizer: {config.OPTIMIZER_NAME} | Batch: {config.BATCH_SIZE}"
+        f"Optimizer: {config.OPTIMIZER_NAME} | Batch: {config.BATCH_SIZE} "
         f"({steps_per_epoch} steps/epoch)"
     )
 
-    train_loader, val_loader, _ = create_dataloaders()
     model = ChiliCNNClassifier().to(config.DEVICE)
 
     criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
@@ -113,17 +118,19 @@ def main():
     best_model_path = config.WEIGHTS_DIR / "best_model.pth"
 
     history = {
-            "train_loss": [],
-            "val_loss": [],
-            "train_acc": [],
-            "val_acc": [],
-            "epoch_time_sec": [],
-            "sec_per_step": []
-        }
+        "train_loss": [],
+        "val_loss": [],
+        "train_acc": [],
+        "val_acc": [],
+        "epoch_time_sec": [],
+        "sec_per_step": []
+    }
 
     total_start_time = time.perf_counter()
 
     for epoch in range(1, config.TOTAL_EPOCHS + 1):
+        epoch_start_time = time.perf_counter()
+
         # Transisi ke Tahap 2: Buka seluruh lapisan ResNet50 untuk fine-tuning penuh
         if epoch == config.FREEZE_EPOCHS + 1:
             print(f"\n[INFO] Epoch {epoch}: Membuka freeze backbone ResNet50 untuk fine-tuning penuh...")
@@ -137,7 +144,7 @@ def main():
                 optimizer, T_max=remaining_epochs
             )
 
-# Hitung waktu khusus fase training untuk akurasi sec/step
+        # Hitung waktu khusus fase training untuk akurasi sec/step
         train_start = time.perf_counter()
         train_loss, train_acc = train_one_epoch(
             model, train_loader, criterion, optimizer, scaler, config.DEVICE
