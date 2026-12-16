@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { 
 Sparkles, 
   Check, 
@@ -20,16 +20,154 @@ Sparkles,
   Globe,
   Layers,
   Filter,
-  Grid
+  Grid,
+  Leaf,
+  Info,
+  Lightbulb,
+  Activity
 } from 'lucide-react';
+
+const DISEASE_DETAILS = {
+  healthy: {
+    displayName: 'Healty (Sehat)',
+    description: 'Daun dalam kondisi sehat, berwarna hijau segar, dan tidak menunjukkan gejala serangan hama maupun penyakit',
+    recommendation: 'Pertahankan penyiraman teratur, pemupukan berimbang, dan sanitasi lahan secara berkala'
+  },
+  leaf_curl: {
+    displayName: 'Leaf Curl (Daun Keriting)',
+    description: 'Daun berpostur keriting',
+    recommendation: 'Basmi hama pembawa virus menggunakan insektisida'
+  },
+  leaf_spot: {
+    displayName: 'Leaf Spot (Bercak Daun)',
+    description: 'Terdapat bercak-bercak cokelat hingga kehitaman pada permukaan daun akibat infeksi jamur',
+    recommendation: 'Pangkas daun yang terinfeksi dan semprotkan fungisida sesuai dosis anjuran'
+  },
+  whitefly: {
+    displayName: 'White Fly (Lalat Putih)',
+    description: 'Daun dihinggapi koloni kutu kebul atau lalat putih kecil di bagian bawah daun',
+    recommendation: 'Pasang perangkap likat kuning dan aplikasikan insektisida pengendali kutu kebul'
+  },
+  yellowish: {
+    displayName: 'Yellowish (Kekuningan)',
+    description: 'Daun mengalami klorosis atau menguning akibat serangan virus maupun kekurangan unsur hara',
+    recommendation: 'Berikan pupuk kaya unsur hara mikro serta kendalikan serangga vektor di sekitar tanaman'
+  }
+};
+
+const ALL_CLASSES_ORDER = [
+  { key: 'healthy', label: 'Healty (Sehat)' },
+  { key: 'leaf_curl', label: 'Leaf Curl (Daun Keriting)' },
+  { key: 'leaf_spot', label: 'Leaf Spot (Bercak Daun)' },
+  { key: 'whitefly', label: 'White Fly (Lalat Putih)' },
+  { key: 'yellowish', label: 'Yellowish (Kekuningan)' }
+];
+
+const normalizeClassKey = (rawName = '') => {
+  const cleaned = rawName.toLowerCase().replace(/[\s_-]+/g, '');
+  if (cleaned.includes('heal') || cleaned.includes('sehat')) return 'healthy';
+  if (cleaned.includes('curl') || cleaned.includes('keriting')) return 'leaf_curl';
+  if (cleaned.includes('spot') || cleaned.includes('bercak')) return 'leaf_spot';
+  if (cleaned.includes('white') || cleaned.includes('lalat') || cleaned.includes('kutu')) return 'whitefly';
+  if (cleaned.includes('yellow') || cleaned.includes('kuning')) return 'yellowish';
+  return 'healthy';
+};
 
 export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState(null);
+  const [demoStage, setDemoStage] = useState('initial'); // 'initial' | 'choice' | 'classification'
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [predictionResult, setPredictionResult] = useState(null);
+  const fileInputRef = useRef(null);
 
   const handleFileChange = (e) => {
     if (e.target.files && e.target.files[0]) {
-      setSelectedFile(e.target.files[0]);
+      const file = e.target.files[0];
+      setSelectedFile(file);
+      setPreviewUrl(URL.createObjectURL(file));
+      setPredictionResult(null);
+      setDemoStage('choice');
+    }
+  };
+
+  // Tombol Kembali -> Kembali ke tampilan awal upload gambar
+  const handleBackToInitial = () => {
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    setPredictionResult(null);
+    setDemoStage('initial');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  // Tombol Muat Ulang -> Mengosongkan history gambar lama dan otomatis memilih gambar baru untuk diprediksi
+  const handleReloadToChoice = () => {
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    setPredictionResult(null);
+    setDemoStage('initial');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleAnalyze = async () => {
+    if (!selectedFile) {
+      alert('Silakan pilih gambar terlebih dahulu!');
+      return;
+    }
+
+    setIsAnalyzing(true);
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+
+    try {
+      const res = await fetch('http://127.0.0.1:8000/predict', {
+        method: 'POST',
+        body: formData
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.detail || 'Gagal memproses gambar.');
+      }
+
+      const topKey = normalizeClassKey(data.prediction);
+      const info = DISEASE_DETAILS[topKey] || {
+        displayName: data.prediction,
+        description: 'Kondisi daun cabai terdeteksi oleh model klasifikasi',
+        recommendation: 'Lakukan pemantauan rutin pada tanaman cabai Anda'
+      };
+
+      const probMap = {};
+      (data.all_predictions || []).forEach((item) => {
+        const k = normalizeClassKey(item.class_name);
+        probMap[k] = Number(item.confidence_percent ?? (item.confidence * 100)).toFixed(2);
+      });
+
+      const orderedProbabilities = ALL_CLASSES_ORDER.map((cls) => ({
+        key: cls.key,
+        label: cls.label,
+        percent: probMap[cls.key] !== undefined ? probMap[cls.key] : '0.00',
+        isTop: cls.key === topKey
+      }));
+
+      setPredictionResult({
+        title: info.displayName,
+        confidenceText: `${Math.round(Number(data.confidence_percent ?? data.confidence * 100))}%`,
+        description: info.description,
+        recommendation: info.recommendation,
+        probabilities: orderedProbabilities
+      });
+      setDemoStage('classification');
+    } catch (err) {
+      alert('Gagal terhubung ke server backend FastAPI.');
+    } finally {
+      setIsAnalyzing(false);
     }
   };
 
@@ -242,7 +380,7 @@ export default function App() {
                     color: '#CF0F0F' 
                   }}
                 >
-                  80
+                  94
                 </h3>
                 <p 
                   style={{ 
@@ -268,7 +406,7 @@ export default function App() {
                     color: '#CF0F0F' 
                   }}
                 >
-                  4
+                  5
                 </h3>
                 <p 
                   style={{ 
@@ -294,7 +432,7 @@ export default function App() {
                     color: '#CF0F0F' 
                   }}
                 >
-                  1000
+                  100
                 </h3>
                 <p 
                   style={{ 
@@ -348,7 +486,7 @@ export default function App() {
               <p>Mengembangkan solusi AI yang dapat membantu industri pertanian dan petani lokal untuk mendeteksi penyakit tanaman cabai secara dini.</p>
               <div className="flex flex-wrap gap-6 pt-2">
                 <span className="flex items-center gap-2 font-semibold text-gray-800 text-sm">
-                  <Check className="w-5 h-5 text-[#D92323]" /> Akurasi Tinggi 95%+
+                  <Check className="w-5 h-5 text-[#D92323]" /> Akurasi Tinggi 94%+
                 </span>
                 <span className="flex items-center gap-2 font-semibold text-gray-800 text-sm">
                   <Check className="w-5 h-5 text-[#D92323]" /> Hasil Real-Time
@@ -366,8 +504,8 @@ export default function App() {
               { name: 'Healthy', desc: 'Daun yang sehat', icon: '🌱' },
               { name: 'Leaf Curl', desc: 'Daun keriting/kuning', icon: '🍃' },
               { name: 'Leaf Spot', desc: 'Daun yang memiliki bercak', icon: '🍂' },
-              { name: 'Whitefly', desc: 'Daun yang dihinggapi lalat putih', icon: '🪰' },
-              { name: 'Yellowish', desc: 'Daun yang menguning', icon: '🟡' },
+              { name: 'Whitefly', desc: 'Daun yang dihinggapi lalat putih', icon: '🦟' },
+              { name: 'Yellowish', desc: 'Daun yang menguning', icon: '🌾' },
             ].map((item, idx) => (
               <div key={idx} className="bg-white border border-gray-100 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow text-center">
                 <div className="text-3xl mb-2">{item.icon}</div>
@@ -395,8 +533,8 @@ export default function App() {
                 <div className="w-16 h-16 bg-amber-100 text-amber-600 rounded-2xl mx-auto flex items-center justify-center mb-4">
                   <Cpu size={32} />
                 </div>
-                <h3 className="text-xl font-bold text-gray-900">TensorFlow</h3>
-                <p className="text-sm mt-2">Framework Deep Learning untuk membangun dan melatih model Classification Model Network (CNN).</p>
+                <h3 className="text-xl font-bold text-gray-900">PyTorch</h3>
+                <p className="text-sm mt-2">Framework Deep Learning dinamis berbasis Python untuk melatih dan menyempurnakan model klasifikasi citra secara presisi.</p>
               </div>
               <span className="mt-6 px-4 py-1 bg-amber-50 text-amber-700 text-xs font-bold rounded-full border border-amber-200">
                 Deep Learning
@@ -408,8 +546,8 @@ export default function App() {
                 <div className="w-16 h-16 bg-yellow-100 text-yellow-600 rounded-2xl mx-auto flex items-center justify-center mb-4">
                   <Zap size={32} />
                 </div>
-                <h3 className="text-xl font-bold text-gray-900">Flask</h3>
-                <p className="text-sm mt-2">Web Framework Python yang ringan dan fleksibel untuk membangun REST API dan aplikasi web.</p>
+                <h3 className="text-xl font-bold text-gray-900">FastAPI</h3>
+                <p className="text-sm mt-2">Web Framework Python modern berkinerja tinggi untuk membangun REST API inferensi AI secara real-time.</p>
               </div>
               <span className="mt-6 px-4 py-1 bg-yellow-50 text-yellow-700 text-xs font-bold rounded-full border border-yellow-200">
                 Backend
@@ -421,8 +559,8 @@ export default function App() {
                 <div className="w-16 h-16 bg-green-100 text-green-600 rounded-2xl mx-auto flex items-center justify-center mb-4">
                   <Layers size={32} />
                 </div>
-                <h3 className="text-xl font-bold text-gray-900">CNN Architecture</h3>
-                <p className="text-sm mt-2">Model Convolutional Neural Network dengan beberapa layer untuk ekstraksi fitur visual.</p>
+                <h3 className="text-xl font-bold text-gray-900">ResNet50</h3>
+                <p className="text-sm mt-2">Arsitektur Residual Network 50-lapisan untuk mengekstraksi fitur visual kompleks pada citra.</p>
               </div>
               <span className="mt-6 px-4 py-1 bg-green-50 text-green-700 text-xs font-bold rounded-full border border-green-200">
                 AI Model
@@ -490,7 +628,7 @@ export default function App() {
                 <Target size={20} />
               </div>
               <h3 className="font-bold text-xl text-gray-900 mb-2">High Accuracy</h3>
-              <p className="text-sm">Model terlatih dengan akurasi tinggi mencapai estimasi 95%+ dalam mengklasifikasi.</p>
+              <p className="text-sm">Model terlatih dengan akurasi tinggi mencapai estimasi 94%+ dalam mengklasifikasi.</p>
             </div>
 
             <div className="p-6 bg-gray-50 rounded-2xl border border-gray-100">
@@ -557,75 +695,218 @@ export default function App() {
       </section>
 
       {/* 7. DEMO / UPLOAD SECTION */}
-        <section id="demo" className="py-16 bg-white">
-          <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="text-center mb-10">
-              <span className="text-xs font-bold tracking-widest uppercase text-red-500 bg-red-50 px-3 py-1 rounded-md">Try It Out</span>
-              <h2 className="text-3xl md:text-5xl font-extrabold text-gray-900 mt-3">Coba <span className="text-[#D92323]">Chili AI</span></h2>
-              <p className="mt-4 text-gray-600">
-                Upload gambar daun cabai Anda dan biarkan AI kami memprediksi penyakitnya secara real-time.
-              </p>
-            </div>
-
-            <div className="bg-[#FAFAFA] p-8 md:p-12 rounded-3xl border border-gray-200 shadow-sm">
-              <div className="flex items-center justify-center gap-2 mb-6">
-                <Upload className="text-[#D92323]" size={24} />
-                <h3 className="text-xl font-bold text-gray-900">Upload Gambar Daun Cabai</h3>
-              </div>
-
-              {/* Box Drag & Drop */}
-              <div className="border-2 border-dashed border-red-300 hover:border-[#D92323] bg-white rounded-2xl p-8 text-center transition-colors cursor-pointer relative">
-                <input 
-                  type="file" 
-                  accept="image/*"
-                  onChange={handleFileChange}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                />
-                <div className="w-16 h-16 bg-red-500 text-white rounded-full flex items-center justify-center mx-auto mb-4">
-                  <Upload size={32} />
-                </div>
-                <h4 className="text-xl font-bold text-gray-900">Klik atau drag & drop gambar</h4>
-                <p className="text-sm text-gray-400 mt-1">PNG, JPG, JPEG hingga 10MB</p>
-                
-                {selectedFile && (
-                  <div className="mt-4 p-2 bg-green-50 text-green-700 rounded-lg font-medium text-sm">
-                    File terpilih: {selectedFile.name}
-                  </div>
-                )}
-
-                <div className="mt-6 inline-flex items-center gap-2 bg-red-100 text-red-700 px-4 py-2 rounded-full text-xs font-semibold">
-                  <Camera size={16} /> Ambil foto daun cabai Anda atau pilih dari galeri
-                </div>
-              </div>
-
-              {/* Tombol CTA Utama */}
-              <button 
-                onClick={async () => {
-                  if (!selectedFile) {
-                    alert('Silakan pilih gambar terlebih dahulu!');
-                    return;
-                  }
-                  const formData = new FormData();
-                  formData.append('file', selectedFile);
-                  
-                  try {
-                    const res = await fetch('http://localhost:5000/predict', {
-                      method: 'POST',
-                      body: formData
-                    });
-                    const data = await res.json();
-                    alert(`Hasil Prediksi: ${data.prediction || JSON.stringify(data)}`);
-                  } catch (err) {
-                    alert('Gagal terhubung ke server backend Flask.');
-                  }
-                }}
-                className="w-full mt-6 bg-[#D92323] hover:bg-[#b81d1d] text-white font-bold py-4 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 text-lg"
-              >
-                <Sparkles size={20} /> Analisis Kondisi Daun Sekarang
-              </button>
-            </div>
+      <section id="demo" className="py-16 bg-white">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center mb-10">
+            <span className="text-xs font-bold tracking-widest uppercase text-red-500 bg-red-50 px-3 py-1 rounded-md">Try It Out</span>
+            <h2 className="text-3xl md:text-5xl font-extrabold text-gray-900 mt-3">Coba <span className="text-[#D92323]">Chili AI</span></h2>
+            <p className="mt-4 text-gray-600">
+              Upload gambar daun cabai Anda dan biarkan AI kami memprediksi penyakitnya secara real-time.
+            </p>
           </div>
-        </section>
+
+          <div className="bg-[#FAFAFA] p-8 md:p-12 rounded-3xl border border-gray-200 shadow-sm">
+            <div className="flex items-center justify-center gap-2 mb-6">
+              <div className="w-7 h-7 bg-[#D92323] text-white rounded-md flex items-center justify-center">
+                <Upload size={16} strokeWidth={2.5} />
+              </div>
+              <h3 className="text-xl font-bold text-gray-900">Upload Gambar Daun Cabai</h3>
+            </div>
+
+            {/* Input File Tersembunyi untuk Pemilihan Awal, Ganti Gambar, & Muat Ulang */}
+            <input 
+              ref={fileInputRef}
+              type="file" 
+              accept="image/*"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+
+            {/* ==============================================================
+                TAHAP 1: TAMPILAN AWAL UPLOAD GAMBAR
+               ============================================================== */}
+            {demoStage === 'initial' && (
+              <>
+                <div 
+                  onClick={() => fileInputRef.current?.click()}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+                      const file = e.dataTransfer.files[0];
+                      setSelectedFile(file);
+                      setPreviewUrl(URL.createObjectURL(file));
+                      setPredictionResult(null);
+                      setDemoStage('choice');
+                    }
+                  }}
+                  className="border-2 border-dashed border-red-300 hover:border-[#D92323] bg-white rounded-2xl p-8 text-center transition-colors cursor-pointer relative"
+                >
+                  <div className="w-16 h-16 bg-red-500 text-white rounded-full flex items-center justify-center mx-auto mb-4">
+                    <Upload size={32} />
+                  </div>
+                  <h4 className="text-xl font-bold text-gray-900">Klik atau drag & drop gambar</h4>
+                  <p className="text-sm text-gray-400 mt-1">PNG, JPG, JPEG hingga 10MB</p>
+
+                  <div className="mt-6 inline-flex items-center gap-2 bg-red-100 text-red-700 px-4 py-2 rounded-full text-xs font-semibold">
+                    <Camera size={16} /> Ambil foto daun cabai Anda atau pilih dari galeri
+                  </div>
+                </div>
+
+                <button 
+                  type="button"
+                  onClick={handleAnalyze}
+                  className="w-full mt-6 bg-[#D92323] hover:bg-[#b81d1d] text-white font-bold py-4 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 text-lg cursor-pointer"
+                >
+                  <Sparkles size={20} /> Analisis Kondisi Daun Sekarang
+                </button>
+              </>
+            )}
+
+            {/* ==============================================================
+                TAHAP 2: CHOICE IMAGE
+               ============================================================== */}
+            {demoStage === 'choice' && previewUrl && (
+              <>
+                <div className="border-2 border-dashed border-red-300 bg-white rounded-2xl p-8 flex flex-col items-center justify-center">
+                  <img
+                    src={previewUrl}
+                    alt="Preview Daun Cabai"
+                    className="w-44 h-44 md:w-48 md:h-48 object-cover rounded-2xl shadow-sm"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="mt-6 inline-flex items-center gap-2 bg-[#3B3B3B] hover:bg-black text-white px-5 py-2 rounded-lg text-xs md:text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    <span className="w-4 h-4 bg-white text-[#3B3B3B] rounded-full inline-flex items-center justify-center">
+                      <X size={11} strokeWidth={3} />
+                    </span>
+                    Ganti Gambar
+                  </button>
+                </div>
+
+                <button 
+                  type="button"
+                  disabled={isAnalyzing}
+                  onClick={handleAnalyze}
+                  className="w-full mt-6 bg-[#D92323] hover:bg-[#b81d1d] disabled:opacity-70 text-white font-bold py-4 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 text-lg cursor-pointer"
+                >
+                  <Sparkles size={20} />
+                  {isAnalyzing ? 'Menganalisis Kondisi Daun...' : 'Analisis Kondisi Daun Sekarang'}
+                </button>
+              </>
+            )}
+
+            {/* ==============================================================
+                TAHAP 3: CLASSIFICATION
+               ============================================================== */}
+            {demoStage === 'classification' && previewUrl && predictionResult && (
+              <div className="space-y-6">
+                {/* Kotak Upload Gambar berisi gambar sebelumnya & nama file */}
+                <div className="border-2 border-dashed border-red-300 bg-white rounded-2xl p-8 flex flex-col items-center justify-center">
+                  <img
+                    src={previewUrl}
+                    alt="Hasil Preview Daun Cabai"
+                    className="w-44 h-44 md:w-48 md:h-48 object-cover rounded-2xl shadow-sm"
+                  />
+                  <p className="mt-4 text-base md:text-lg font-bold text-gray-900">
+                    {selectedFile?.name}
+                  </p>
+                </div>
+
+                {/* Kartu Penjelasan Prediksi, Confidence, Deskripsi, Rekomendasi & Probabilitas */}
+                <div className="bg-white rounded-2xl p-6 md:p-8 shadow-sm border border-gray-100">
+                  <div className="text-center">
+                    <div className="inline-flex items-center justify-center mb-2 text-[#8BC34A]">
+                      <Leaf size={36} fill="#8BC34A" strokeWidth={1.5} />
+                    </div>
+                    <h4 className="text-2xl md:text-3xl font-extrabold text-[#7A0C0C]">
+                      {predictionResult.title}
+                    </h4>
+                    <div className="mt-2 inline-block bg-[#D92323] text-white px-5 py-1 rounded-md text-xs md:text-sm font-bold">
+                      Confidence : {predictionResult.confidenceText}
+                    </div>
+                  </div>
+
+                  {/* Deskripsi */}
+                  <div className="mt-7">
+                    <div className="flex items-center gap-2 text-gray-900 font-bold text-base md:text-lg">
+                      <span className="w-5 h-5 rounded-full bg-[#D92323] text-white inline-flex items-center justify-center shrink-0">
+                        <Info size={13} strokeWidth={2.5} />
+                      </span>
+                      <span>Deskripsi</span>
+                    </div>
+                    <p className="mt-1.5 text-sm text-gray-600">
+                      {predictionResult.description}
+                    </p>
+                  </div>
+
+                  {/* Rekomendasi */}
+                  <div className="mt-5">
+                    <div className="flex items-center gap-2 text-gray-900 font-bold text-base md:text-lg">
+                      <Lightbulb size={20} className="text-[#D92323] fill-[#D92323] shrink-0" />
+                      <span>Rekomendasi</span>
+                    </div>
+                    <p className="mt-1.5 text-sm text-gray-600">
+                      {predictionResult.recommendation}
+                    </p>
+                  </div>
+
+                  {/* Probalitas Semua Kelas */}
+                  <div className="mt-6">
+                    <div className="flex items-center gap-2 text-gray-900 font-bold text-base md:text-lg mb-3">
+                      <span className="w-5 h-5 rounded border-2 border-[#D92323] text-[#D92323] inline-flex items-center justify-center shrink-0">
+                        <Activity size={13} strokeWidth={2.5} />
+                      </span>
+                      <span>Probalitas Semua Kelas</span>
+                    </div>
+
+                    <div className="space-y-3">
+                      {predictionResult.probabilities.map((item) => (
+                        <div key={item.key}>
+                          <div className="flex justify-between text-xs md:text-sm text-gray-700 font-medium mb-1">
+                            <span>{item.label}</span>
+                            <span>{item.percent}%</span>
+                          </div>
+                          <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-500"
+                              style={{
+                                width: `${item.percent}%`,
+                                backgroundColor: '#D92323'
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tombol Kembali (ke Tampilan Awal) & Muat Ulang (Kosongkan History & Pilih Gambar Baru) */}
+                <div className="grid grid-cols-2 gap-4">
+                  <button
+                    type="button"
+                    onClick={handleBackToInitial}
+                    className="w-full py-3.5 rounded-xl bg-white border-2 border-[#D92323] text-[#D92323] hover:bg-red-50 font-bold text-base md:text-lg transition-colors cursor-pointer"
+                  >
+                    Kembali
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReloadToChoice}
+                    className="w-full py-3.5 rounded-xl bg-[#D92323] hover:bg-[#b81d1d] text-white font-bold text-base md:text-lg shadow-sm transition-colors cursor-pointer"
+                  >
+                    Muat Ulang
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
       {/* 8. FOOTER */}
       <footer className="bg-[#181C28] text-gray-400 py-12 border-t border-gray-800">
@@ -660,9 +941,10 @@ export default function App() {
             <div>
               <h4 className="text-white font-bold mb-4">TECHNOLOGY</h4>
               <ul className="space-y-2 text-sm">
-                <li className="flex items-center gap-2"><Check size={14} className="text-[#D92323]" /> TensorFlow</li>
-                <li className="flex items-center gap-2"><Check size={14} className="text-[#D92323]" /> Flask</li>
+                <li className="flex items-center gap-2"><Check size={14} className="text-[#D92323]" /> PyTorch</li>
+                <li className="flex items-center gap-2"><Check size={14} className="text-[#D92323]" /> FastAPI</li>
                 <li className="flex items-center gap-2"><Check size={14} className="text-[#D92323]" /> Deep Learning</li>
+                <li className="flex items-center gap-2"><Check size={14} className="text-[#D92323]" /> ResNet50</li>
                 <li className="flex items-center gap-2"><Check size={14} className="text-[#D92323]" /> CNN</li>
               </ul>
             </div>
