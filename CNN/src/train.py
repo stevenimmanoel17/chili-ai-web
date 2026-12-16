@@ -1,5 +1,7 @@
 import time
 import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.metrics import classification_report, confusion_matrix
 import torch
 import torch.nn as nn
 from torchinfo import summary
@@ -7,7 +9,7 @@ import config
 from dataset import create_dataloaders
 from engine import train_one_epoch, validate_one_epoch
 from model import ChiliCNNClassifier
-from utils import save_json, seed_everything
+from utils import load_json, save_json, seed_everything
 
 
 def build_optimizer(params, lr: float):
@@ -15,25 +17,17 @@ def build_optimizer(params, lr: float):
     opt_name = config.OPTIMIZER_NAME.lower()
     if opt_name == "rmsprop":
         return torch.optim.RMSprop(
-            params,
-            lr=lr,
-            momentum=0.9,
-            weight_decay=config.WEIGHT_DECAY
+            params, lr=lr, momentum=0.9, weight_decay=config.WEIGHT_DECAY
         )
     elif opt_name == "adamax":
         return torch.optim.Adamax(
-            params,
-            lr=lr,
-            weight_decay=config.WEIGHT_DECAY
+            params, lr=lr, weight_decay=config.WEIGHT_DECAY
         )
-    else:
-        raise ValueError(
-            f"Optimizer '{config.OPTIMIZER_NAME}' tidak didukung. Pilih 'RMSprop' atau 'Adamax'."
-        )
+    raise ValueError(f"Optimizer '{config.OPTIMIZER_NAME}' tidak didukung.")
 
 
-def save_model_summary(model):
-    """Mencetak dan menyimpan ringkasan arsitektur serta jumlah parameter model."""
+def save_model_summary(model, title: str, filename: str):
+    """Mencetak dan menyimpan ringkasan arsitektur serta jumlah parameter."""
     model_stats = summary(
         model,
         input_size=(config.BATCH_SIZE, 3, config.IMG_SIZE, config.IMG_SIZE),
@@ -41,16 +35,14 @@ def save_model_summary(model):
         device=config.DEVICE,
         verbose=0
     )
-    summary_str = str(model_stats)
-    print("\n=== RINGKASAN ARSITEKTUR MODEL ===")
-    print(summary_str)
+    summary_str = f"=== {title} ===\n{model_stats}"
+    print(f"\n{summary_str}")
 
-    with open(config.LOGS_DIR / "model_summary.txt", "w", encoding="utf-8") as f:
+    with open(config.LOGS_DIR / filename, "w", encoding="utf-8") as f:
         f.write(summary_str)
 
 
 def format_duration(seconds: float) -> str:
-    """Mengubah detik menjadi format jam, menit, dan detik yang mudah dibaca."""
     mins, secs = divmod(seconds, 60)
     hours, mins = divmod(mins, 60)
     if hours > 0:
@@ -58,14 +50,16 @@ def format_duration(seconds: float) -> str:
     return f"{int(mins)}m {secs:.2f}d"
 
 
-def plot_training_history(history: dict):
-    """Menyimpan grafik kurva loss dan accuracy ke folder logs."""
+def plot_curves(history: dict, title_prefix: str, filename: str, finetune_start: int = None):
+    """Menggambar grafik kurva loss dan accuracy."""
     epochs = range(1, len(history["train_loss"]) + 1)
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
 
     ax1.plot(epochs, history["train_loss"], label="Train Loss")
     ax1.plot(epochs, history["val_loss"], label="Val Loss")
-    ax1.set_title(f"Loss ({config.MODEL_NAME} + {config.OPTIMIZER_NAME})")
+    if finetune_start and len(epochs) >= finetune_start:
+        ax1.axvline(x=finetune_start, color="red", linestyle="--", label="Mulai Fine-Tuning")
+    ax1.set_title(f"{title_prefix} - Loss")
     ax1.set_xlabel("Epoch")
     ax1.set_ylabel("Loss")
     ax1.legend()
@@ -73,14 +67,74 @@ def plot_training_history(history: dict):
 
     ax2.plot(epochs, history["train_acc"], label="Train Acc")
     ax2.plot(epochs, history["val_acc"], label="Val Acc")
-    ax2.set_title(f"Accuracy ({config.MODEL_NAME} + {config.OPTIMIZER_NAME})")
+    if finetune_start and len(epochs) >= finetune_start:
+        ax2.axvline(x=finetune_start, color="red", linestyle="--", label="Mulai Fine-Tuning")
+    ax2.set_title(f"{title_prefix} - Accuracy")
     ax2.set_xlabel("Epoch")
     ax2.set_ylabel("Accuracy")
     ax2.legend()
     ax2.grid(True)
 
     plt.tight_layout()
-    plt.savefig(config.LOGS_DIR / "training_curves.png", dpi=150)
+    plt.savefig(config.LOGS_DIR / filename, dpi=150)
+    plt.close()
+
+
+@torch.no_grad()
+def evaluate_validation_set(model, val_loader, criterion):
+    """Evaluasi akhir fine-tuning pada Validation Set."""
+    idx_to_label = load_json(config.WEIGHTS_DIR / "labels.json")
+    class_names = [idx_to_label[str(i)] for i in range(config.NUM_CLASSES)]
+
+    model.eval()
+    running_loss = 0.0
+    correct = 0
+    total = 0
+    all_preds = []
+    all_labels = []
+
+    for images, labels in val_loader:
+        images = images.to(config.DEVICE)
+        labels = labels.to(config.DEVICE)
+
+        outputs = model(images)
+        loss = criterion(outputs, labels)
+
+        running_loss += loss.item() * images.size(0)
+        preds = outputs.argmax(dim=1)
+        correct += (preds == labels).sum().item()
+        total += labels.size(0)
+
+        all_preds.extend(preds.cpu().numpy())
+        all_labels.extend(labels.cpu().numpy())
+
+    val_loss = running_loss / total
+    val_acc = correct / total
+
+    print("\n[INFO] Langkah 8: Evaluating on Validation Set (After Fine-tuning)")
+    print(f"[INFO] Val Loss: {val_loss:.4f}")
+    print(f"[INFO] Val Accuracy: {val_acc * 100:.2f}%\n")
+
+    save_json(
+        {"val_loss": round(val_loss, 4), "val_accuracy_percent": round(val_acc * 100, 2)},
+        config.LOGS_DIR / "04_val_metrics_finetuning.json"
+    )
+
+    report = classification_report(all_labels, all_preds, target_names=class_names, digits=4)
+    print("=== LANGKAH 10: CLASSIFICATION REPORT (VALIDATION SET) ===")
+    print(report)
+
+    with open(config.LOGS_DIR / "06_val_classification_report.txt", "w", encoding="utf-8") as f:
+        f.write(f"Val Loss: {val_loss:.4f}\nVal Accuracy: {val_acc * 100:.2f}%\n\n{report}")
+
+    cm = confusion_matrix(all_labels, all_preds)
+    plt.figure(figsize=(8, 6))
+    sns.heatmap(cm, annot=True, fmt="d", cmap="Greens", xticklabels=class_names, yticklabels=class_names)
+    plt.xlabel("Prediksi Model")
+    plt.ylabel("Label Sebenarnya")
+    plt.title(f"Validation Confusion Matrix After Fine-Tuning (Acc: {val_acc * 100:.2f}%)")
+    plt.tight_layout()
+    plt.savefig(config.LOGS_DIR / "06_val_confusion_matrix.png", dpi=150)
     plt.close()
 
 
@@ -89,21 +143,18 @@ def main():
     train_loader, val_loader, _ = create_dataloaders()
     steps_per_epoch = len(train_loader)
 
-    print(
-        f"Memulai training | Device: {config.DEVICE} | "
-        f"Model: {config.MODEL_NAME} (Head {config.HIDDEN_DIM}) | "
-        f"Optimizer: {config.OPTIMIZER_NAME} | Batch: {config.BATCH_SIZE} "
-        f"({steps_per_epoch} steps/epoch)"
-    )
-
+    # Model Gabungan Arsitektur ResNet50 & CNN
     model = ChiliCNNClassifier().to(config.DEVICE)
-
     criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
     scaler = torch.amp.GradScaler("cuda", enabled=(config.DEVICE == "cuda"))
 
-    # Tahap 1: Bekukan backbone ResNet50, latih classifier head (2048 -> 1024 -> 5)
+    # Ringkasan Model Gabungan (Transfer Learning - Backbone Frozen)
     model.freeze_backbone()
-    save_model_summary(model)
+    save_model_summary(
+        model,
+        title="RINGKASAN MODEL GABUNGAN (TRANSFER LEARNING - BACKBONE FROZEN)",
+        filename="01_summary_transfer_learning.txt"
+    )
 
     optimizer = build_optimizer(
         filter(lambda p: p.requires_grad, model.parameters()),
@@ -118,33 +169,42 @@ def main():
     best_model_path = config.WEIGHTS_DIR / "best_model.pth"
 
     history = {
-        "train_loss": [],
-        "val_loss": [],
-        "train_acc": [],
-        "val_acc": [],
-        "epoch_time_sec": [],
-        "sec_per_step": []
+        "train_loss": [], "val_loss": [],
+        "train_acc": [], "val_acc": [],
+        "epoch_time_sec": [], "sec_per_step": []
     }
 
     total_start_time = time.perf_counter()
 
+    # Training Loop (Tahap 1 Transfer Learning -> Tahap 2 Fine-Tuning)
     for epoch in range(1, config.TOTAL_EPOCHS + 1):
         epoch_start_time = time.perf_counter()
 
-        # Transisi ke Tahap 2: Buka seluruh lapisan ResNet50 untuk fine-tuning penuh
+        # Plot Akurasi & Loss Khusus Transfer Learning tepat setelah tahap 1 selesai
         if epoch == config.FREEZE_EPOCHS + 1:
-            print(f"\n[INFO] Epoch {epoch}: Membuka freeze backbone ResNet50 untuk fine-tuning penuh...")
-            model.unfreeze_all()
-            optimizer = build_optimizer(
-                model.parameters(),
-                lr=config.LR_FINETUNE
+            plot_curves(
+                history,
+                title_prefix="Langkah 4: Transfer Learning (Frozen Backbone)",
+                filename="02_curves_transfer_learning.png"
             )
+
+            # Fine Tuning Model (Membuka seluruh lapisan ResNet50)
+            print(f"\n[INFO] Langkah 5 (Epoch {epoch}): Membuka freeze backbone ResNet50 untuk Fine-Tuning...")
+            model.unfreeze_all()
+
+            # Ringkasan Arsitektur Setelah Fine-Tuning dengan Learning Rate Kecil
+            save_model_summary(
+                model,
+                title=f"LANGKAH 6: RINGKASAN ARSITEKTUR SETELAH FINE-TUNING (LR={config.LR_FINETUNE})",
+                filename="03_summary_finetuning.txt"
+            )
+
+            optimizer = build_optimizer(model.parameters(), lr=config.LR_FINETUNE)
             remaining_epochs = config.TOTAL_EPOCHS - config.FREEZE_EPOCHS
             scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
                 optimizer, T_max=remaining_epochs
             )
 
-        # Hitung waktu khusus fase training untuk akurasi sec/step
         train_start = time.perf_counter()
         train_loss, train_acc = train_one_epoch(
             model, train_loader, criterion, optimizer, scaler, config.DEVICE
@@ -171,14 +231,14 @@ def main():
         history["epoch_time_sec"].append(round(epoch_elapsed, 3))
         history["sec_per_step"].append(round(sec_per_step, 4))
 
+        phase_tag = "TL" if epoch <= config.FREEZE_EPOCHS else "FT"
         print(
-            f"Epoch [{epoch:02d}/{config.TOTAL_EPOCHS:02d}] | "
+            f"[{phase_tag}] Epoch [{epoch:02d}/{config.TOTAL_EPOCHS:02d}] | "
             f"Waktu: {epoch_elapsed:.2f}s ({sec_per_step:.3f}s/step) | "
             f"Train Loss: {train_loss:.4f} Acc: {train_acc:.4f} | "
             f"Val Loss: {val_loss:.4f} Acc: {val_acc:.4f}"
         )
 
-        # Simpan bobot terbaik berdasarkan Val Loss terendah
         if val_loss < best_val_loss:
             best_val_loss = val_loss
             patience_counter = 0
@@ -205,7 +265,18 @@ def main():
     }
 
     save_json(history, config.LOGS_DIR / "history.json")
-    plot_training_history(history)
+
+    # Plot Akurasi & Loss Gabungan (dengan garis batas vertikal transisi Fine-Tuning)
+    plot_curves(
+        history,
+        title_prefix="Gabungan (Transfer Learning + Fine-Tuning)",
+        filename="05_curves_combined.png",
+        finetune_start=config.FREEZE_EPOCHS + 1
+    )
+
+    # Memuat bobot terbaik untuk Langkah 8 & 10
+    model.load_state_dict(torch.load(best_model_path, map_location=config.DEVICE))
+    evaluate_validation_set(model, val_loader, criterion)
 
     print("\n=== RINGKASAN WAKTU & PERFORMA TRAINING ===")
     print(f"- Total Epoch Dijalankan : {len(history['train_loss'])} / {config.TOTAL_EPOCHS}")
