@@ -1,6 +1,8 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { motion, useMotionValue, useTransform, animate } from 'motion/react';
+import Lenis from 'lenis';
 import { 
-Sparkles, 
+  Sparkles, 
   Check, 
   Upload, 
   Camera, 
@@ -24,7 +26,8 @@ Sparkles,
   Leaf,
   Info,
   Lightbulb,
-  Activity
+  Activity,
+  BookOpen
 } from 'lucide-react';
 
 const DISEASE_DETAILS = {
@@ -73,14 +76,82 @@ const normalizeClassKey = (rawName = '') => {
   return 'healthy';
 };
 
+// Komponen Animasi Rolling Numbers
+function RollingNumber({ value, duration = 1.6 }) {
+  const count = useMotionValue(0);
+  const rounded = useTransform(count, (latest) => Math.round(latest));
+
+  useEffect(() => {
+    const controls = animate(count, value, { duration, ease: 'easeOut' });
+    return () => controls.stop();
+  }, [count, value, duration]);
+
+  return <motion.span>{rounded}</motion.span>;
+}
+
+// Konfigurasi reusable untuk animasi masuk card & hover yang sama dan seimbang (Motion.dev)
+const cardEntrance = {
+  initial: { opacity: 0, y: 24 },
+  whileInView: { opacity: 1, y: 0 },
+  viewport: { once: true, amount: 'some' },
+  transition: { duration: 0.45, ease: 'easeOut' }
+};
+
+const cardHover = {
+  y: -6,
+  scale: 1.02,
+  transition: { duration: 0.2, ease: 'easeOut' }
+};
+
 export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState('home');
   const [selectedFile, setSelectedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [demoStage, setDemoStage] = useState('initial'); // 'initial' | 'choice' | 'classification'
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [predictionResult, setPredictionResult] = useState(null);
+  const [uploadError, setUploadError] = useState('');
   const fileInputRef = useRef(null);
+
+  // Inisialisasi Lenis Smooth Scroll
+  useEffect(() => {
+    const lenis = new Lenis({
+      duration: 1.2,
+      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+      smoothWheel: true
+    });
+
+    let rafId;
+    function raf(time) {
+      lenis.raf(time);
+      rafId = requestAnimationFrame(raf);
+    }
+    rafId = requestAnimationFrame(raf);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      lenis.destroy();
+    };
+  }, []);
+
+  // Deteksi section aktif pada saat scroll untuk Topbar
+  useEffect(() => {
+    const sectionIds = ['home', 'about', 'technology', 'features'];
+    const handleScroll = () => {
+      const scrollPos = window.scrollY + 140;
+      for (let i = sectionIds.length - 1; i >= 0; i--) {
+        const el = document.getElementById(sectionIds[i]);
+        if (el && el.offsetTop <= scrollPos) {
+          setActiveSection(sectionIds[i]);
+          break;
+        }
+      }
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
 
   const handleFileChange = (e) => {
     if (e.target.files && e.target.files[0]) {
@@ -88,6 +159,7 @@ export default function App() {
       setSelectedFile(file);
       setPreviewUrl(URL.createObjectURL(file));
       setPredictionResult(null);
+      setUploadError('');
       setDemoStage('choice');
     }
   };
@@ -117,10 +189,11 @@ export default function App() {
 
   const handleAnalyze = async () => {
     if (!selectedFile) {
-      alert('Silakan pilih gambar terlebih dahulu!');
+      setUploadError('Unggah foto daun cabai Anda terlebih dahulu agar AI dapat mendeteksi kondisinya secara akurat.');
       return;
     }
 
+    setUploadError('');
     setIsAnalyzing(true);
     const formData = new FormData();
     formData.append('file', selectedFile);
@@ -198,27 +271,39 @@ export default function App() {
 
           {/* Desktop Navigation Links */}
           <nav className="hidden md:flex items-center gap-8 text-gray-700">
-            {['Home', 'About', 'Technology', 'Features'].map((item) => (
-              <a 
-                key={item}
-                href={`#${item.toLowerCase()}`} 
-                className="hover:text-[#CF0F0F] transition-colors"
-                style={{ 
-                  fontFamily: "'Kulim Park', sans-serif", 
-                  fontSize: '22px', 
-                  fontWeight: 600 ,
-                  color: '#000000'
-                }}
-              >
-                {item}
-              </a>
-            ))}
+            {['Home', 'About', 'Technology', 'Features'].map((item) => {
+              const id = item.toLowerCase();
+              const isActive = activeSection === id;
+              return (
+                <a 
+                  key={item}
+                  href={`#${id}`}
+                  onClick={() => setActiveSection(id)}
+                  className={`relative py-1 transition-colors ${isActive ? 'text-[#CF0F0F]' : 'text-[#000000] hover:text-[#CF0F0F]'}`}
+                  style={{ 
+                    fontFamily: "'Kulim Park', sans-serif", 
+                    fontSize: '22px', 
+                    fontWeight: 600
+                  }}
+                >
+                  {item}
+                  {isActive && (
+                    <motion.span
+                      layoutId="desktop-nav-underline"
+                      transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                      className="absolute left-0 right-0 -bottom-0.5 h-[3px] bg-[#CF0F0F] rounded-full"
+                    />
+                  )}
+                </a>
+              );
+            })}
           </nav>
 
           {/* CTA Button */}
           <div className="hidden md:block">
-            <a 
+            <motion.a 
               href="#demo" 
+              whileTap={{ scale: 0.95 }}
               className="bg-[#CF0F0F] hover:bg-[#b00c0c] text-white px-8 py-2 rounded-full transition-all shadow-md hover:shadow-lg inline-block"
               style={{ 
                 fontFamily: "'Kulim Park', sans-serif", 
@@ -227,47 +312,64 @@ export default function App() {
               }}
             >
               Get Started
-            </a>
+            </motion.a>
           </div>
 
           {/* Mobile Hamburger Button */}
-          <button 
+          <motion.button 
+            whileTap={{ scale: 0.9 }}
             className="md:hidden text-gray-700" 
             onClick={() => setIsMenuOpen(!isMenuOpen)}
           >
             {isMenuOpen ? <X size={28} /> : <Menu size={28} />}
-          </button>
+          </motion.button>
         </div>
 
         {/* Mobile Navigation Menu */}
         {isMenuOpen && (
-          <div className="md:hidden bg-white border-b border-gray-200 px-4 pt-2 pb-6 flex flex-col gap-4">
-            {['Home', 'About', 'Technology', 'Features'].map((item) => (
-              <a 
-                key={item}
-                href={`#${item.toLowerCase()}`} 
-                onClick={() => setIsMenuOpen(false)}
-                style={{ 
-                  fontFamily: "'Kulim Park', sans-serif", 
-                  fontSize: '24px', 
-                  fontWeight: 600 
-                }}
-              >
-                {item}
-              </a>
-            ))}
-            <a 
+          <div className="md:hidden bg-white border-b border-gray-200 px-4 pt-2 pb-6 flex flex-col gap-3">
+            {['Home', 'About', 'Technology', 'Features'].map((item) => {
+              const id = item.toLowerCase();
+              const isActive = activeSection === id;
+              return (
+                <a 
+                  key={item}
+                  href={`#${id}`} 
+                  onClick={() => {
+                    setActiveSection(id);
+                    setIsMenuOpen(false);
+                  }}
+                  className={`relative px-3 py-1.5 rounded-lg transition-colors ${isActive ? 'text-[#CF0F0F] bg-red-50' : 'text-gray-800 hover:text-[#CF0F0F]'}`}
+                  style={{ 
+                    fontFamily: "'Kulim Park', sans-serif", 
+                    fontSize: '20px', 
+                    fontWeight: 600 
+                  }}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="mobile-nav-indicator"
+                      transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                      className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-[#CF0F0F] rounded-full"
+                    />
+                  )}
+                  {item}
+                </a>
+              );
+            })}
+            <motion.a 
               href="#demo" 
+              whileTap={{ scale: 0.95 }}
               onClick={() => setIsMenuOpen(false)} 
-              className="bg-[#CF0F0F] text-white text-center py-2 rounded-full"
+              className="bg-[#CF0F0F] text-white text-center py-2 rounded-full mt-1"
               style={{ 
                 fontFamily: "'Kulim Park', sans-serif", 
-                fontSize: '24px', 
+                fontSize: '18px', 
                 fontWeight: 600 
               }}
             >
               Get Started
-            </a>
+            </motion.a>
           </div>
         )}
       </header>
@@ -303,11 +405,10 @@ export default function App() {
 
             {/* Judul Utama */}
             <h2 
+              className="text-[42px] leading-[40px] sm:text-[56px] sm:leading-[52px] md:text-[76px] md:leading-[68px]"
               style={{ 
                 fontFamily: "'League Spartan', sans-serif", 
                 fontWeight: 600, 
-                fontSize: '76px', 
-                lineHeight: '68px', 
                 letterSpacing: '0.002em',
                 color: '#000000'
               }}
@@ -330,42 +431,39 @@ export default function App() {
             </p>
 
             {/* Tombol CTA */}
-            <div className="flex flex-wrap gap-6">
+            <div className="flex flex-wrap gap-3 sm:gap-6">
               
               {/* Tombol Coba Sekarang */}
-              <a 
+              <motion.a 
                 href="#demo" 
-                className="bg-[#CF0F0F] hover:bg-[#b00c0c] px-5 py-3 rounded-full transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-3"
+                whileTap={{ scale: 0.95 }}
+                className="bg-[#CF0F0F] hover:bg-[#b00c0c] px-4 py-2 sm:px-5 sm:py-3 rounded-full transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2 sm:gap-3 text-[15px] leading-[28px] sm:text-[18px] sm:leading-[40px]"
                 style={{ 
                   fontFamily: "'Lekton', sans-serif", 
                   fontWeight: 600, 
-                  fontSize: '18px', 
-                  lineHeight: '40px', 
                   letterSpacing: '0.02em', 
                   color: '#FFFFFF' 
                 }}
               >
 
-                <img src="/study.png" alt="Icon Coba" className="w-6 h-6 object-contain" />
+                <img src="/study.png" alt="Icon Coba" className="w-5 h-5 sm:w-6 sm:h-6 object-contain" />
                 Coba Sekarang
-              </a>
+              </motion.a>
 
               {/* Tombol Pelajari Lebih */}
-              <a 
+              <motion.a 
                 href="#about" 
-                className="bg-[#FFFFFF] border-2 border-gray-300 hover:border-gray-400 px-5 py-1 rounded-full transition-all flex items-center justify-center gap-3"
+                whileTap={{ scale: 0.95 }}
+                className="group bg-[#FFFFFF] border-2 border-gray-300 hover:border-[#CF0F0F] text-[#000000] hover:text-[#CF0F0F] px-4 py-2 sm:px-5 sm:py-1 rounded-full transition-all flex items-center justify-center gap-2 sm:gap-3 text-[15px] leading-[28px] sm:text-[18px] sm:leading-[40px]"
                 style={{ 
                   fontFamily: "'Lekton', sans-serif", 
                   fontWeight: 700, 
-                  fontSize: '18px', 
-                  lineHeight: '40px', 
-                  letterSpacing: '0.02em', 
-                  color: '#000000' 
+                  letterSpacing: '0.02em'
                 }}
               >
-                <img src="/try.png" alt="Icon Pelajari" className="w-6 h-6 object-contain" />
+                <BookOpen className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 transition-colors" />
                 Pelajari Lebih
-              </a>
+              </motion.a>
             </div>
 
             {/* Ringkasan Statistik */}
@@ -380,7 +478,7 @@ export default function App() {
                     color: '#CF0F0F' 
                   }}
                 >
-                  94
+                  <RollingNumber value={94} />
                 </h3>
                 <p 
                   style={{ 
@@ -406,7 +504,7 @@ export default function App() {
                     color: '#CF0F0F' 
                   }}
                 >
-                  5
+                  <RollingNumber value={5} />
                 </h3>
                 <p 
                   style={{ 
@@ -432,7 +530,7 @@ export default function App() {
                     color: '#CF0F0F' 
                   }}
                 >
-                  100
+                  <RollingNumber value={100} />
                 </h3>
                 <p 
                   style={{ 
@@ -453,13 +551,18 @@ export default function App() {
 
           {/* Gambar Kanan */}
           <div className="relative">
-            <div className="rounded-3xl overflow-hidden shadow-2xl">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.6, ease: 'easeOut' }}
+              className="rounded-3xl overflow-hidden shadow-2xl"
+            >
               <img 
                 src="/chili-image.jpg" 
                 alt="Chili AI Hero" 
                 className="w-full h-[550px] object-cover"
               />
-            </div>
+            </motion.div>
           </div>
 
         </div>
@@ -477,7 +580,11 @@ export default function App() {
           </div>
 
           {/* Box Misi Kami */}
-          <div className="bg-[#FAFAFA] rounded-2xl p-8 mb-12 shadow-sm border border-gray-100 flex flex-col md:flex-row items-center gap-6">
+          <motion.div
+            {...cardEntrance}
+            whileHover={cardHover}
+            className="bg-[#FAFAFA] rounded-2xl p-8 mb-12 shadow-sm border border-gray-100 flex flex-col md:flex-row items-center gap-6"
+          >
             <div className="w-16 h-16 bg-[#D92323] rounded-2xl flex items-center justify-center text-white shrink-0">
               <Target size={32} />
             </div>
@@ -496,7 +603,7 @@ export default function App() {
                 </span>
               </div>
             </div>
-          </div>
+          </motion.div>
 
           {/* 5 Card Kecil Output AI */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -507,11 +614,19 @@ export default function App() {
               { name: 'Whitefly', desc: 'Daun yang dihinggapi lalat putih', icon: '🦟' },
               { name: 'Yellowish', desc: 'Daun yang menguning', icon: '🌾' },
             ].map((item, idx) => (
-              <div key={idx} className="bg-white border border-gray-100 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow text-center">
+              <motion.div
+                key={idx}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 'some' }}
+                transition={{ duration: 0.4, delay: idx * 0.06, ease: 'easeOut' }}
+                whileHover={cardHover}
+                className="bg-white border border-gray-100 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow text-center"
+              >
                 <div className="text-3xl mb-2">{item.icon}</div>
                 <h4 className="font-bold text-gray-900">{item.name}</h4>
                 <p className="text-xs mt-1 text-gray-500">{item.desc}</p>
-              </div>
+              </motion.div>
             ))}
           </div>
         </div>
@@ -523,12 +638,19 @@ export default function App() {
           <div className="text-center max-w-3xl mx-auto mb-12">
             <span className="text-xs font-bold tracking-widest uppercase text-red-500 bg-red-50 px-3 py-1 rounded-md">Technology Tech</span>
             <h2 className="text-3xl md:text-5xl font-extrabold text-gray-900 mt-3">Teknologi <span className="text-[#D92323]">Canggih</span></h2>
-            <p className="mt-4 text-lg">Dibangun dengan teknologi terkini dalam bidang Machine Learning dan Web Development.</p>
+            <p className="mt-4 text-lg">Dibangun dengan teknologi terkini dalam bidang Deep Learning dan Web Development.</p>
           </div>
 
           {/* Grid 3 Kolom Tools */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-16">
-            <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 text-center flex flex-col justify-between items-center">
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: 0.45, delay: 0, ease: 'easeOut' }}
+              whileHover={cardHover}
+              className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 text-center flex flex-col justify-between items-center"
+            >
               <div>
                 <div className="w-16 h-16 bg-amber-100 text-amber-600 rounded-2xl mx-auto flex items-center justify-center mb-4">
                   <Cpu size={32} />
@@ -539,9 +661,16 @@ export default function App() {
               <span className="mt-6 px-4 py-1 bg-amber-50 text-amber-700 text-xs font-bold rounded-full border border-amber-200">
                 Deep Learning
               </span>
-            </div>
+            </motion.div>
 
-            <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 text-center flex flex-col justify-between items-center">
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: 0.45, delay: 0.08, ease: 'easeOut' }}
+              whileHover={cardHover}
+              className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 text-center flex flex-col justify-between items-center"
+            >
               <div>
                 <div className="w-16 h-16 bg-yellow-100 text-yellow-600 rounded-2xl mx-auto flex items-center justify-center mb-4">
                   <Zap size={32} />
@@ -552,9 +681,16 @@ export default function App() {
               <span className="mt-6 px-4 py-1 bg-yellow-50 text-yellow-700 text-xs font-bold rounded-full border border-yellow-200">
                 Backend
               </span>
-            </div>
+            </motion.div>
 
-            <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 text-center flex flex-col justify-between items-center">
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: 0.45, delay: 0.16, ease: 'easeOut' }}
+              whileHover={cardHover}
+              className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 text-center flex flex-col justify-between items-center"
+            >
               <div>
                 <div className="w-16 h-16 bg-green-100 text-green-600 rounded-2xl mx-auto flex items-center justify-center mb-4">
                   <Layers size={32} />
@@ -565,43 +701,46 @@ export default function App() {
               <span className="mt-6 px-4 py-1 bg-green-50 text-green-700 text-xs font-bold rounded-full border border-green-200">
                 AI Model
               </span>
-            </div>
+            </motion.div>
           </div>
 
           {/* Sub-section Arsitektur Model */}
-          <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100">
+          <motion.div
+            {...cardEntrance}
+            className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100"
+          >
             <h3 className="text-2xl font-bold text-center text-gray-900 mb-8">Arsitektur Model</h3>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
-              <div className="p-4 bg-gray-50 rounded-xl">
+              <motion.div whileHover={cardHover} className="p-4 bg-gray-50 rounded-xl">
                 <div className="w-12 h-12 bg-red-500 text-white rounded-lg mx-auto flex items-center justify-center mb-3">
                   <Upload size={24} />
                 </div>
                 <h4 className="font-bold text-gray-900">Input Layer</h4>
                 <p className="text-xs text-gray-500 mt-1">224x224 RGB</p>
-              </div>
-              <div className="p-4 bg-gray-50 rounded-xl">
+              </motion.div>
+              <motion.div whileHover={cardHover} className="p-4 bg-gray-50 rounded-xl">
                 <div className="w-12 h-12 bg-amber-500 text-white rounded-lg mx-auto flex items-center justify-center mb-3">
                   <Filter size={24} />
                 </div>
-                <h4 className="font-bold text-gray-900">Conv Layer</h4>
+                <h4 className="font-bold text-gray-900">ResNet50 Backbone</h4>
                 <p className="text-xs text-gray-500 mt-1">Feature Extraction</p>
-              </div>
-              <div className="p-4 bg-gray-50 rounded-xl">
+              </motion.div>
+              <motion.div whileHover={cardHover} className="p-4 bg-gray-50 rounded-xl">
                 <div className="w-12 h-12 bg-yellow-500 text-white rounded-lg mx-auto flex items-center justify-center mb-3">
                   <Grid size={24} />
                 </div>
                 <h4 className="font-bold text-gray-900">Pooling</h4>
                 <p className="text-xs text-gray-500 mt-1">Dimension Reduction</p>
-              </div>
-              <div className="p-4 bg-gray-50 rounded-xl">
+              </motion.div>
+              <motion.div whileHover={cardHover} className="p-4 bg-gray-50 rounded-xl">
                 <div className="w-12 h-12 bg-green-500 text-white rounded-lg mx-auto flex items-center justify-center mb-3">
                   <Cpu size={24} />
                 </div>
-                <h4 className="font-bold text-gray-900">Dense Layer</h4>
+                <h4 className="font-bold text-gray-900">Custom Classifier Head</h4>
                 <p className="text-xs text-gray-500 mt-1">5 Classes Output</p>
-              </div>
+              </motion.div>
             </div>
-          </div>
+          </motion.div>
         </div>
       </section>
 
@@ -615,53 +754,95 @@ export default function App() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="p-6 bg-gray-50 rounded-2xl border border-gray-100">
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: 0.4, delay: 0, ease: 'easeOut' }}
+              whileHover={cardHover}
+              className="p-6 bg-gray-50 rounded-2xl border border-gray-100"
+            >
               <div className="w-10 h-10 bg-amber-400 text-white rounded-lg flex items-center justify-center mb-4">
                 <Zap size={20} />
               </div>
               <h3 className="font-bold text-xl text-gray-900 mb-2">Real-Time Processing</h3>
               <p className="text-sm">Proses analisis gambar dalam hitungan detik dengan hasil yang akurat dan responsif.</p>
-            </div>
+            </motion.div>
 
-            <div className="p-6 bg-gray-50 rounded-2xl border border-gray-100">
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: 0.4, delay: 0.06, ease: 'easeOut' }}
+              whileHover={cardHover}
+              className="p-6 bg-gray-50 rounded-2xl border border-gray-100"
+            >
               <div className="w-10 h-10 bg-cyan-500 text-white rounded-lg flex items-center justify-center mb-4">
                 <Target size={20} />
               </div>
               <h3 className="font-bold text-xl text-gray-900 mb-2">High Accuracy</h3>
               <p className="text-sm">Model terlatih dengan akurasi tinggi mencapai estimasi 94%+ dalam mengklasifikasi.</p>
-            </div>
+            </motion.div>
 
-            <div className="p-6 bg-gray-50 rounded-2xl border border-gray-100">
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: 0.4, delay: 0.12, ease: 'easeOut' }}
+              whileHover={cardHover}
+              className="p-6 bg-gray-50 rounded-2xl border border-gray-100"
+            >
               <div className="w-10 h-10 bg-indigo-500 text-white rounded-lg flex items-center justify-center mb-4">
                 <Smartphone size={20} />
               </div>
               <h3 className="font-bold text-xl text-gray-900 mb-2">Responsive Design</h3>
               <p className="text-sm">Tampilan yang responsif dan dapat diakses dari berbagai perangkat mobile dan desktop.</p>
-            </div>
+            </motion.div>
 
-            <div className="p-6 bg-gray-50 rounded-2xl border border-gray-100">
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: 0.4, delay: 0.18, ease: 'easeOut' }}
+              whileHover={cardHover}
+              className="p-6 bg-gray-50 rounded-2xl border border-gray-100"
+            >
               <div className="w-10 h-10 bg-rose-500 text-white rounded-lg flex items-center justify-center mb-4">
                 <FileText size={20} />
               </div>
               <h3 className="font-bold text-xl text-gray-900 mb-2">Detailed Insights</h3>
               <p className="text-sm">Informasi lengkap tentang kondisi tanaman cabai dan rekomendasi penanganan.</p>
-            </div>
+            </motion.div>
 
-            <div className="p-6 bg-gray-50 rounded-2xl border border-gray-100">
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: 0.4, delay: 0.24, ease: 'easeOut' }}
+              whileHover={cardHover}
+              className="p-6 bg-gray-50 rounded-2xl border border-gray-100"
+            >
               <div className="w-10 h-10 bg-purple-500 text-white rounded-lg flex items-center justify-center mb-4">
                 <ShieldCheck size={20} />
               </div>
               <h3 className="font-bold text-xl text-gray-900 mb-2">Secure & Private</h3>
               <p className="text-sm">Gambar di-proses secara aman dan tidak disimpan di server untuk menjaga privasi.</p>
-            </div>
+            </motion.div>
 
-            <div className="p-6 bg-gray-50 rounded-2xl border border-gray-100">
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: 0.4, delay: 0.3, ease: 'easeOut' }}
+              whileHover={cardHover}
+              className="p-6 bg-gray-50 rounded-2xl border border-gray-100"
+            >
               <div className="w-10 h-10 bg-emerald-500 text-white rounded-lg flex items-center justify-center mb-4">
                 <UserCheck size={20} />
               </div>
               <h3 className="font-bold text-xl text-gray-900 mb-2">Easy to Use</h3>
               <p className="text-sm">Antarmuka intuitif yang mudah digunakan bahkan untuk pengguna pertama kali.</p>
-            </div>
+            </motion.div>
           </div>
         </div>
       </section>
@@ -682,13 +863,21 @@ export default function App() {
               { step: '3', title: 'Classification', desc: 'Sistem mengklasifikasikan jenis penyakit' },
               { step: '4', title: 'Get Results', desc: 'Terima hasil analisis dengan rekomendasi' },
             ].map((st, idx) => (
-              <div key={idx} className="relative z-10 text-center flex flex-col items-center">
+              <motion.div
+                key={idx}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 'some' }}
+                transition={{ duration: 0.4, delay: idx * 0.08, ease: 'easeOut' }}
+                whileHover={cardHover}
+                className="relative z-10 text-center flex flex-col items-center"
+              >
                 <div className="w-16 h-16 bg-[#D92323] text-white rounded-full font-extrabold text-2xl flex items-center justify-center mb-4 shadow-lg border-4 border-white">
                   {st.step}
                 </div>
                 <h3 className="font-bold text-xl text-gray-900">{st.title}</h3>
                 <p className="text-sm mt-2 text-gray-500">{st.desc}</p>
-              </div>
+              </motion.div>
             ))}
           </div>
         </div>
@@ -705,7 +894,10 @@ export default function App() {
             </p>
           </div>
 
-          <div className="bg-[#FAFAFA] p-8 md:p-12 rounded-3xl border border-gray-200 shadow-sm">
+          <motion.div
+            {...cardEntrance}
+            className="bg-[#FAFAFA] p-8 md:p-12 rounded-3xl border border-gray-200 shadow-sm"
+          >
             <div className="flex items-center justify-center gap-2 mb-6">
               <div className="w-7 h-7 bg-[#D92323] text-white rounded-md flex items-center justify-center">
                 <Upload size={16} strokeWidth={2.5} />
@@ -737,6 +929,7 @@ export default function App() {
                       setSelectedFile(file);
                       setPreviewUrl(URL.createObjectURL(file));
                       setPredictionResult(null);
+                      setUploadError('');
                       setDemoStage('choice');
                     }
                   }}
@@ -753,13 +946,34 @@ export default function App() {
                   </div>
                 </div>
 
-                <button 
+                {/* <-- BLOK ERROR --> */}
+                {uploadError && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.25, ease: 'easeOut' }}
+                    className="mt-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left"
+                  >
+                    <Info size={18} className="text-[#D92323] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-sm font-bold text-[#7A0C0C]">
+                        Oops, foto daun belum dipilih
+                      </p>
+                      <p className="text-xs text-red-700/90 mt-0.5">
+                        {uploadError}
+                      </p>
+                    </div>
+                  </motion.div>
+                )}
+
+                <motion.button 
                   type="button"
+                  whileTap={{ scale: 0.96 }}
                   onClick={handleAnalyze}
                   className="w-full mt-6 bg-[#D92323] hover:bg-[#b81d1d] text-white font-bold py-4 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 text-lg cursor-pointer"
                 >
                   <Sparkles size={20} /> Analisis Kondisi Daun Sekarang
-                </button>
+                </motion.button>
               </>
             )}
 
@@ -775,8 +989,9 @@ export default function App() {
                     className="w-44 h-44 md:w-48 md:h-48 object-cover rounded-2xl shadow-sm"
                   />
 
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.95 }}
                     onClick={() => fileInputRef.current?.click()}
                     className="mt-6 inline-flex items-center gap-2 bg-[#3B3B3B] hover:bg-black text-white px-5 py-2 rounded-lg text-xs md:text-sm font-semibold transition-colors cursor-pointer"
                   >
@@ -784,18 +999,19 @@ export default function App() {
                       <X size={11} strokeWidth={3} />
                     </span>
                     Ganti Gambar
-                  </button>
+                  </motion.button>
                 </div>
 
-                <button 
+                <motion.button 
                   type="button"
+                  whileTap={{ scale: 0.96 }}
                   disabled={isAnalyzing}
                   onClick={handleAnalyze}
                   className="w-full mt-6 bg-[#D92323] hover:bg-[#b81d1d] disabled:opacity-70 text-white font-bold py-4 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 text-lg cursor-pointer"
                 >
                   <Sparkles size={20} />
                   {isAnalyzing ? 'Menganalisis Kondisi Daun...' : 'Analisis Kondisi Daun Sekarang'}
-                </button>
+                </motion.button>
               </>
             )}
 
@@ -816,8 +1032,13 @@ export default function App() {
                   </p>
                 </div>
 
-                {/* Kartu Penjelasan Prediksi, Confidence, Deskripsi, Rekomendasi & Probabilitas */}
-                <div className="bg-white rounded-2xl p-6 md:p-8 shadow-sm border border-gray-100">
+                {/* Kartu Penjelasan Prediksi, Confidence, Deskripsi, Rekomendasi & Probabilitas (Animasi Ease In Out) */}
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.55, ease: 'easeInOut' }}
+                  className="bg-white rounded-2xl p-6 md:p-8 shadow-sm border border-gray-100"
+                >
                   <div className="text-center">
                     <div className="inline-flex items-center justify-center mb-2 text-[#8BC34A]">
                       <Leaf size={36} fill="#8BC34A" strokeWidth={1.5} />
@@ -883,28 +1104,30 @@ export default function App() {
                       ))}
                     </div>
                   </div>
-                </div>
+                </motion.div>
 
                 {/* Tombol Kembali (ke Tampilan Awal) & Muat Ulang (Kosongkan History & Pilih Gambar Baru) */}
                 <div className="grid grid-cols-2 gap-4">
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.96 }}
                     onClick={handleBackToInitial}
                     className="w-full py-3.5 rounded-xl bg-white border-2 border-[#D92323] text-[#D92323] hover:bg-red-50 font-bold text-base md:text-lg transition-colors cursor-pointer"
                   >
                     Kembali
-                  </button>
-                  <button
+                  </motion.button>
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.96 }}
                     onClick={handleReloadToChoice}
                     className="w-full py-3.5 rounded-xl bg-[#D92323] hover:bg-[#b81d1d] text-white font-bold text-base md:text-lg shadow-sm transition-colors cursor-pointer"
                   >
                     Muat Ulang
-                  </button>
+                  </motion.button>
                 </div>
               </div>
             )}
-          </div>
+          </motion.div>
         </div>
       </section>
 
@@ -916,9 +1139,11 @@ export default function App() {
             {/* Kolom 1 */}
             <div className="space-y-4">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 bg-[#D92323] rounded-lg flex items-center justify-center text-white font-bold">
-                  ⚡
-                </div>
+                <img
+                  src="/chili_icon.png"
+                  alt="Chili AI Icon"
+                  className="w-8 h-8 object-contain"
+                />
                 <span className="text-2xl font-bold text-white tracking-tight">CHILI AI</span>
               </div>
               <p className="text-sm leading-relaxed">
@@ -930,10 +1155,10 @@ export default function App() {
             <div>
               <h4 className="text-white font-bold mb-4">QUICK LINKS</h4>
               <ul className="space-y-2 text-sm">
-                <li><a href="#home" className="hover:text-white transition-colors">Home</a></li>
-                <li><a href="#about" className="hover:text-white transition-colors">About</a></li>
-                <li><a href="#technology" className="hover:text-white transition-colors">Technology</a></li>
-                <li><a href="#features" className="hover:text-white transition-colors">Features</a></li>
+                <li><a href="#home" className="hover:text-[#CF0F0F] transition-colors">Home</a></li>
+                <li><a href="#about" className="hover:text-[#CF0F0F] transition-colors">About</a></li>
+                <li><a href="#technology" className="hover:text-[#CF0F0F] transition-colors">Technology</a></li>
+                <li><a href="#features" className="hover:text-[#CF0F0F] transition-colors">Features</a></li>
               </ul>
             </div>
 
